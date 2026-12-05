@@ -7,6 +7,8 @@
   <link rel="icon" type="image/png" href="favicon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="preconnect" href="https://script.google.com">
+  <link rel="preconnect" href="https://script.googleusercontent.com">
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400;1,600&display=swap" rel="stylesheet">
   <style>
     /* ==========================================================================
@@ -1120,6 +1122,7 @@
       <div class="admin-banner-actions">
         <button type="button" class="btn btn-primary btn-sm" id="btnAddRow">+ Tambah Baris Jam / Kegiatan</button>
         <button type="button" class="btn btn-secondary btn-sm" id="btnAddCategory">+ Tambah Kategori</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="btnChangePassword">Ubah Password</button>
         <button type="button" class="btn btn-secondary btn-sm" id="btnExportJson">Ekspor JSON</button>
         <button type="button" class="btn btn-secondary btn-sm" id="btnResetPreview">Reset Data Awal</button>
         <button type="button" class="btn btn-danger btn-sm" id="btnLogoutAdmin">Keluar Admin</button>
@@ -1201,8 +1204,8 @@
           </div>
 
           <div class="field-group">
-            <label for="inputAdminPin" class="field-label">PIN Keamanan Admin</label>
-            <input type="password" id="inputAdminPin" class="form-input" placeholder="Masukkan PIN Admin..." required autocomplete="current-password">
+            <label for="inputAdminPin" class="field-label">Password / PIN Keamanan Admin</label>
+            <input type="password" id="inputAdminPin" class="form-input" placeholder="Masukkan Password / PIN Admin..." required autocomplete="current-password">
             <span class="field-hint">Hanya Admin terverifikasi yang dapat menambah, mengubah, atau menghapus jadwal.</span>
           </div>
         </div>
@@ -1372,6 +1375,43 @@
     </div>
   </div>
 
+  <!-- ========================================================================
+       MODAL 5: CHANGE ADMIN PASSWORD / PIN
+       ======================================================================== -->
+  <div class="modal-backdrop" id="modalChangePassword" role="dialog" aria-modal="true" aria-labelledby="modalChangePasswordTitle">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 class="modal-title" id="modalChangePasswordTitle">Ubah Password / PIN Admin</h3>
+        <button type="button" class="modal-close" data-close-modal="modalChangePassword" aria-label="Tutup">&times;</button>
+      </div>
+      <form id="formChangePassword">
+        <div class="modal-body">
+          <div class="field-group">
+            <label for="inputOldPassword" class="field-label">Password / PIN Saat Ini</label>
+            <input type="password" id="inputOldPassword" class="form-input" placeholder="Masukkan password / PIN saat ini..." required autocomplete="current-password">
+          </div>
+
+          <div class="field-group">
+            <label for="inputNewPassword" class="field-label">Password / PIN Baru</label>
+            <input type="password" id="inputNewPassword" class="form-input" placeholder="Minimal 4 karakter..." required minlength="4" autocomplete="new-password">
+          </div>
+
+          <div class="field-group">
+            <label for="inputConfirmPassword" class="field-label">Konfirmasi Password / PIN Baru</label>
+            <input type="password" id="inputConfirmPassword" class="form-input" placeholder="Ulangi password / PIN baru..." required minlength="4" autocomplete="new-password">
+            <span class="field-hint">Password baru akan langsung aktif dan sesi lama pada perangkat lain akan dicabut.</span>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <div class="modal-footer-right">
+            <button type="button" class="btn btn-secondary" data-close-modal="modalChangePassword">Batal</button>
+            <button type="submit" class="btn btn-primary" id="btnSavePassword">Simpan Password</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- TOAST CONTAINER -->
   <div class="toast-container" id="toastContainer" aria-live="polite"></div>
 
@@ -1393,7 +1433,10 @@
 
     const STORAGE_KEYS = {
       DATA: "tahfidz_schedule_data_v1",
-      SESSION: "tahfidz_admin_session_v1"
+      PROD_CACHE: "tahfidz_schedule_prod_cache_v1",
+      SESSION: "tahfidz_admin_session_v1",
+      PREVIEW_PIN: "tahfidz_preview_pin_v1",
+      ACTIVE_CAT: "tahfidz_active_cat_v1"
     };
 
     const CELL_SWATCHES = [
@@ -1776,8 +1819,49 @@
     }
 
     /* ==========================================================================
-       5. PREVIEW SERVICE (LOCALSTORAGE SANDBOX FOR TESTING WITHOUT BACKEND)
+       5. LOCAL CACHE & PREVIEW SERVICE (INSTANT ZERO-DELAY LOAD)
        ========================================================================== */
+    const ScheduleCache = {
+      load() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEYS.PROD_CACHE);
+          if (!raw) return null;
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === "object" && Object.keys(parsed).length > 0) {
+            return parsed;
+          }
+        } catch (err) {
+          console.warn("Gagal membaca cache jadwal:", err);
+        }
+        return null;
+      },
+
+      save(data) {
+        if (!data || typeof data !== "object") return;
+        try {
+          localStorage.setItem(STORAGE_KEYS.PROD_CACHE, JSON.stringify(data));
+        } catch (err) {
+          console.warn("Gagal menyimpan cache jadwal:", err);
+        }
+      },
+
+      loadActiveCategory() {
+        try {
+          return sessionStorage.getItem(STORAGE_KEYS.ACTIVE_CAT) || "kelas_1";
+        } catch (e) {
+          return "kelas_1";
+        }
+      },
+
+      saveActiveCategory(categoryId) {
+        try {
+          if (categoryId) sessionStorage.setItem(STORAGE_KEYS.ACTIVE_CAT, categoryId);
+        } catch (e) {
+          // Abaikan jika storage penuh
+        }
+      }
+    };
+
     const PreviewService = {
       _loadStore() {
         try {
@@ -1795,17 +1879,27 @@
         localStorage.setItem(STORAGE_KEYS.DATA, JSON.stringify(data));
       },
 
-      async request(action, payload = {}) {
-        // Simulasi latensi ringan agar state loading teruji
-        await new Promise((resolve) => setTimeout(resolve, 140));
+      _getPreviewPin() {
+        try {
+          return localStorage.getItem(STORAGE_KEYS.PREVIEW_PIN) || "123456";
+        } catch (e) {
+          return "123456";
+        }
+      },
 
+      _setPreviewPin(newPin) {
+        localStorage.setItem(STORAGE_KEYS.PREVIEW_PIN, String(newPin));
+      },
+
+      async request(action, payload = {}) {
         if (action === "getSchedules") {
           const data = this._loadStore();
           return { success: true, message: "Jadwal preview berhasil dimuat", data };
         }
 
         if (action === "verifyAdmin") {
-          if (String(payload.pin || "").trim() === "123456") {
+          const activePin = this._getPreviewPin();
+          if (String(payload.pin || "").trim() === activePin) {
             return {
               success: true,
               message: "Verifikasi Admin berhasil",
@@ -1814,7 +1908,9 @@
           }
           return {
             success: false,
-            message: "PIN Admin salah. Gunakan PIN demo: 123456",
+            message: localStorage.getItem(STORAGE_KEYS.PREVIEW_PIN)
+              ? "Password / PIN Admin salah."
+              : "PIN Admin salah. Gunakan PIN demo: 123456",
             data: null
           };
         }
@@ -1822,6 +1918,23 @@
         // Validasi sesi token untuk operasi tulis (CRUD)
         if (!payload.token) {
           return { success: false, message: "Sesi Admin tidak valid atau telah berakhir", data: null };
+        }
+
+        if (action === "changeAdminPassword") {
+          const oldPin = String(payload.oldPin || "").trim();
+          const newPin = String(payload.newPin || "").trim();
+          if (oldPin !== this._getPreviewPin()) {
+            return { success: false, message: "Password / PIN saat ini tidak sesuai", data: null };
+          }
+          if (newPin.length < 4) {
+            return { success: false, message: "Password / PIN baru minimal 4 karakter", data: null };
+          }
+          this._setPreviewPin(newPin);
+          return {
+            success: true,
+            message: "Password / PIN Admin berhasil diubah",
+            data: { token: "preview_admin_token_" + Date.now() }
+          };
         }
 
         const store = this._loadStore();
@@ -2052,6 +2165,7 @@
         try {
           const response = await fetch(APP_CONFIG.GAS_URL, {
             method: "POST",
+            redirect: "follow",
             headers: {
               "Content-Type": "text/plain;charset=utf-8"
             },
@@ -2075,6 +2189,20 @@
 
           if (!json.success && json.error?.code === "UNAUTHORIZED") {
             AuthService.clearSession();
+          }
+
+          const scheduleActions = [
+            "getSchedules",
+            "upsertCell",
+            "deleteCell",
+            "upsertRow",
+            "deleteRow",
+            "upsertCategory",
+            "deleteCategory",
+            "resetDefault"
+          ];
+          if (json.success && scheduleActions.includes(action) && json.data) {
+            ScheduleCache.save(json.data);
           }
 
           return json;
@@ -2149,7 +2277,11 @@
           modePill.className = "mode-pill preview";
           modeText.textContent = "Mode Preview";
           syncText.textContent = "Mode Preview (Perubahan tersimpan di browser lokal)";
-          previewHelper.style.display = "flex";
+          let hasCustomPin = false;
+          try {
+            hasCustomPin = Boolean(localStorage.getItem(STORAGE_KEYS.PREVIEW_PIN));
+          } catch (e) {}
+          previewHelper.style.display = hasCustomPin ? "none" : "flex";
         } else {
           modePill.className = "mode-pill production";
           modeText.textContent = "Terhubung GAS";
@@ -2540,8 +2672,42 @@
        10. DATA OPERATIONS & EVENT HANDLERS
        ========================================================================== */
     async function loadSchedulesData() {
-      AppState.isLoading = true;
       AppState.errorMessage = null;
+
+      if (APP_CONFIG.IS_PREVIEW) {
+        AppState.schedules = PreviewService._loadStore();
+        AppState.isLoading = false;
+        Renderer.renderAll();
+        return;
+      }
+
+      // Instan tampilkan cache lokal jika sudah tersedia (0ms tanpa jeda loading)
+      const cached = ScheduleCache.load();
+      if (cached) {
+        AppState.schedules = cached;
+        AppState.isLoading = false;
+        Renderer.renderAll();
+
+        // Sinkronisasi di latar belakang (Stale-While-Revalidate)
+        try {
+          const res = await ApiService.request("getSchedules");
+          if (res.success && res.data) {
+            if (JSON.stringify(res.data) !== JSON.stringify(cached)) {
+              AppState.schedules = res.data;
+              Renderer.renderAll();
+            }
+          }
+        } catch (err) {
+          const syncText = document.getElementById("syncStatusText");
+          if (syncText) {
+            syncText.textContent = "Menampilkan cache lokal (Menunggu koneksi server)";
+          }
+        }
+        return;
+      }
+
+      // Kunjungan pertama saat cache lokal belum ada
+      AppState.isLoading = true;
       Renderer.renderMatrix();
 
       try {
@@ -2572,6 +2738,7 @@
         const btn = e.target.closest("[data-category-id]");
         if (!btn) return;
         AppState.activeCategoryId = btn.dataset.categoryId;
+        ScheduleCache.saveActiveCategory(AppState.activeCategoryId);
         AppState.filterClass = "";
         Renderer.renderAll();
       });
@@ -2653,6 +2820,61 @@
 
       document.getElementById("btnEditActiveCategory").addEventListener("click", () => {
         ModalController.openCategoryEditor(AppState.activeCategoryId);
+      });
+
+      // Change Admin Password Button & Form
+      document.getElementById("btnChangePassword").addEventListener("click", () => {
+        if (!AppState.isAdmin) return;
+        document.getElementById("inputOldPassword").value = "";
+        document.getElementById("inputNewPassword").value = "";
+        document.getElementById("inputConfirmPassword").value = "";
+        ModalController.open("modalChangePassword");
+        setTimeout(() => document.getElementById("inputOldPassword").focus(), 50);
+      });
+
+      document.getElementById("formChangePassword").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const oldPin = document.getElementById("inputOldPassword").value.trim();
+        const newPin = document.getElementById("inputNewPassword").value.trim();
+        const confirmPin = document.getElementById("inputConfirmPassword").value.trim();
+
+        if (newPin.length < 4) {
+          showToast("Password / PIN baru minimal 4 karakter.", "error");
+          return;
+        }
+        if (newPin !== confirmPin) {
+          showToast("Konfirmasi password / PIN baru tidak cocok.", "error");
+          return;
+        }
+
+        const saveBtn = document.getElementById("btnSavePassword");
+        saveBtn.disabled = true;
+        saveBtn.textContent = "Menyimpan...";
+
+        try {
+          const res = await ApiService.request("changeAdminPassword", {
+            token: AppState.adminToken,
+            oldPin,
+            newPin
+          });
+
+          if (!res.success) {
+            showToast(res.message || "Gagal mengubah password", "error");
+            return;
+          }
+
+          if (res.data?.token) {
+            AuthService.setSession(res.data.token);
+          }
+          ModalController.close("modalChangePassword");
+          Renderer.renderHeaderAndMode();
+          showToast(res.message || "Password / PIN Admin berhasil diubah", "success");
+        } catch (err) {
+          showToast(err.message, "error");
+        } finally {
+          saveBtn.disabled = false;
+          saveBtn.textContent = "Simpan Password";
+        }
       });
 
       // Export JSON
@@ -2908,6 +3130,7 @@
           AppState.schedules = res.data;
           if (res.activeCategoryId) {
             AppState.activeCategoryId = res.activeCategoryId;
+            ScheduleCache.saveActiveCategory(AppState.activeCategoryId);
           }
           AppState.filterClass = "";
           ModalController.close("modalCategory");
@@ -2942,6 +3165,7 @@
           if (!AppState.schedules[AppState.activeCategoryId]) {
             const firstCat = getCategoryList(AppState.schedules)[0];
             AppState.activeCategoryId = firstCat ? firstCat.id : "";
+            ScheduleCache.saveActiveCategory(AppState.activeCategoryId);
           }
           AppState.filterClass = "";
           ModalController.close("modalCategory");
@@ -2975,6 +3199,7 @@
        11. INITIALIZATION
        ========================================================================== */
     document.addEventListener("DOMContentLoaded", () => {
+      AppState.activeCategoryId = ScheduleCache.loadActiveCategory();
       AuthService.restoreSession();
       bindEvents();
       loadSchedulesData();
